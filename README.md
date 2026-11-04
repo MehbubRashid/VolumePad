@@ -1,5 +1,7 @@
 # VolumePad
 
+![A MacBook trackpad with a brightness zone along its left edge and a volume zone along its right edge. A finger is sliding in the volume zone, and VolumePad's on-screen overlay shows the level.](docs/hero.png)
+
 Slide a finger up and down the edges of your MacBook trackpad: the right edge changes the volume, and the left edge changes the brightness of the built-in display.
 
 - **No cursor in the way:** the cursor disappears while you slide and comes back exactly where it was.
