@@ -95,6 +95,32 @@ int32_t VPActuatorActuate(CFTypeRef actuator, int32_t waveform, uint32_t flags, 
     return mt.actuatorActuate(actuator, waveform, flags, scale, extraMilliseconds);
 }
 
+static struct {
+    int32_t (*getBrightness)(uint32_t, float *);
+    int32_t (*setBrightness)(uint32_t, float);
+} ds;
+
+static bool VPDisplayServicesLoad(void) {
+    static bool loaded;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *framework = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW);
+        if (!framework) return;
+        ds.getBrightness = dlsym(framework, "DisplayServicesGetBrightness");
+        ds.setBrightness = dlsym(framework, "DisplayServicesSetBrightness");
+        loaded = ds.getBrightness && ds.setBrightness;
+    });
+    return loaded;
+}
+
+bool VPDisplayGetBrightness(uint32_t display, float *level) {
+    return VPDisplayServicesLoad() && ds.getBrightness(display, level) == 0;
+}
+
+bool VPDisplaySetBrightness(uint32_t display, float level) {
+    return VPDisplayServicesLoad() && ds.setBrightness(display, level) == 0;
+}
+
 bool VPAllowCursorHidingInBackground(void) {
     int32_t (*defaultConnection)(void) = dlsym(RTLD_DEFAULT, "_CGSDefaultConnection");
     int32_t (*setProperty)(int32_t, int32_t, CFStringRef, CFTypeRef) = dlsym(RTLD_DEFAULT, "CGSSetConnectionProperty");

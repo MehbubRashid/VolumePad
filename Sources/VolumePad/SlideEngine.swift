@@ -3,44 +3,48 @@ import VolumePadCore
 
 struct EngineSettings {
     var isEnabled: Bool
-    var zoneWidth: Float
+    var zones: EdgeZones
     var hapticsEnabled: Bool
     var hapticStrength: HapticStrength
     var showsHUD: Bool
 }
 
-/// Connects the pieces: trackpad frames go in, cursor, volume, haptics and HUD changes come out.
+/// Connects the pieces: trackpad frames go in, cursor, volume, brightness, haptics and HUD changes come out.
 final class SlideEngine {
-    /// Volume change per pad-height of finger travel, so 0–100% takes 80% of the pad's height.
+    /// Level change per pad-height of finger travel, so 0–100% takes 80% of the pad's height.
     private static let slideGain: Float = 1.25
     /// A palm grazing the pad while typing shouldn't count as a slide.
     private static let typingGrace: CFTimeInterval = 0.4
+    /// A modifier being held means a modified click or move, not a slide. Not Caps Lock, which stays on.
+    private static let heldModifiers: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate]
     /// With a finger down, frames arrive about every 10 ms. A gap this long means they've stopped.
     private static let frameTimeout: UInt64 = 750_000_000
     private static let previewInterval = 1.0 / 60
 
     private let queue = DispatchQueue(label: "VolumePad.engine", qos: .userInteractive)
     private let volume = VolumeController()
+    private let brightness = BrightnessController()
     private let haptics: Haptics
-    private let hud: VolumeHUD
+    private let hud: LevelHUD
     private let cursor: CursorGuard
 
     // Confined to `queue`.
     private var recognizer = EdgeSlideRecognizer()
     private var settings: EngineSettings
+    private var control: LevelControl?
     private var level: Float?
-    private var detents: VolumeDetents?
+    private var detents: LevelDetents?
     private var lastFrame: UInt64 = 0
     private var watchdog: DispatchSourceTimer?
     private var previewHandler: (([TouchSample]) -> Void)?
     private var lastPreview = 0.0
 
-    init(settings: EngineSettings, haptics: Haptics, hud: VolumeHUD) {
+    init(settings: EngineSettings, haptics: Haptics, hud: LevelHUD) {
         self.settings = settings
         self.haptics = haptics
         self.hud = hud
         cursor = CursorGuard(queue: queue)
-        recognizer.zoneWidth = settings.zoneWidth
+        recognizer.zones = settings.zones
     }
 
     func installEventTap() -> Bool {
@@ -50,7 +54,7 @@ final class SlideEngine {
     func update(_ settings: EngineSettings) {
         queue.async { [self] in
             self.settings = settings
-            recognizer.zoneWidth = settings.zoneWidth
+            recognizer.zones = settings.zones
         }
     }
 
@@ -79,10 +83,7 @@ final class SlideEngine {
         let event = recognizer.process(
             touches,
             at: time,
-            canStart: {
-                settings.isEnabled && !Self.isMouseButtonDown
-                    && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > Self.typingGrace
-            },
+            canStart: { settings.isEnabled && !Self.isMouseButtonDown && !Self.isTyping },
             buttonDown: { Self.isMouseButtonDown })
         if let event { handle(event) }
 
@@ -102,13 +103,15 @@ final class SlideEngine {
             cursor.release()
             stopWatchdog()
 
-        case .began:
+        case let .began(edge):
             cursor.beginSlide()
             startWatchdog()
-            level = volume.beginSlide()
-            detents = level.map { VolumeDetents(startingAt: $0) }
+            control = edge == .left ? brightness : volume
+            level = control?.beginSlide()
+            detents = level.map { LevelDetents(startingAt: $0) }
             if settings.showsHUD {
-                DispatchQueue.main.async { [hud, level] in hud.show(level: level) }
+                let style: LevelHUD.Style = edge == .left ? .brightness : .volume
+                DispatchQueue.main.async { [hud, level] in hud.show(style, level: level) }
             }
 
         case let .moved(dy):
@@ -120,7 +123,7 @@ final class SlideEngine {
             let next = min(max(attempted, 0), 1)
             guard next != current else { return }
             level = next
-            volume.set(next)
+            control?.set(next)
             if settings.showsHUD {
                 DispatchQueue.main.async { [hud] in hud.update(level: next) }
             }
@@ -128,6 +131,7 @@ final class SlideEngine {
         case .ended:
             cursor.endSlide()
             stopWatchdog()
+            control = nil
             level = nil
             detents = nil
             DispatchQueue.main.async { [hud] in hud.hide() }
@@ -140,6 +144,14 @@ final class SlideEngine {
 
     private static var isMouseButtonDown: Bool {
         NSEvent.pressedMouseButtons != 0
+    }
+
+    /// A hand on the keyboard can graze the pad, and the left edge sits right under a thumb on Command.
+    private static var isTyping: Bool {
+        let source = CGEventSourceStateID.combinedSessionState
+        return !CGEventSource.flagsState(source).isDisjoint(with: heldModifiers)
+            || CGEventSource.secondsSinceLastEventType(source, eventType: .keyDown) <= typingGrace
+            || CGEventSource.secondsSinceLastEventType(source, eventType: .flagsChanged) <= typingGrace
     }
 
     // MARK: - Watchdog

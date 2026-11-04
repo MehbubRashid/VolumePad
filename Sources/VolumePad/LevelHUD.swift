@@ -1,10 +1,15 @@
 import AppKit
 
-/// The on-screen level, shown at the right of the display to mirror the finger on the pad.
+/// The on-screen level, shown at the side of the display that mirrors the finger on the pad.
 ///
-/// Setting the volume through Core Audio doesn't bring up the system's own volume indicator, and with
-/// the cursor hidden this is the only visual sign of a slide. Main thread only.
-final class VolumeHUD {
+/// Setting these levels directly doesn't bring up the system's own indicators, and with the cursor
+/// hidden this is the only visual sign of a slide. Main thread only.
+final class LevelHUD {
+    enum Style {
+        case volume
+        case brightness
+    }
+
     private static let size = NSSize(width: 44, height: 208)
     private static let cornerRadius: CGFloat = 22
     private static let screenMargin: CGFloat = 12
@@ -15,12 +20,13 @@ final class VolumeHUD {
     private var pendingFade: DispatchWorkItem?
     private var visibilityChanges = 0
 
-    /// - Parameter level: nil when the current output device has no software volume.
-    func show(level: Float?) {
+    /// - Parameter level: nil when the level can't be changed, such as an output device with no software volume.
+    func show(_ style: Style, level: Float?) {
         pendingFade?.cancel()
         visibilityChanges += 1
+        levelView.style = style
         levelView.level = level
-        moveToCurrentScreen()
+        move(for: style)
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
@@ -48,12 +54,14 @@ final class VolumeHUD {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.lingerAfterSlide, execute: fade)
     }
 
-    private func moveToCurrentScreen() {
+    private func move(for style: Style) {
         let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
-        let area = screen.visibleFrame
+        let current = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
+        // Brightness only ever changes the built-in display, so that's where the eye will be.
+        let builtIn = style == .brightness ? NSScreen.screens.first(where: \.isBuiltIn) : nil
+        guard let area = (builtIn ?? current)?.visibleFrame else { return }
         panel.setFrameOrigin(NSPoint(
-            x: area.maxX - Self.size.width - Self.screenMargin,
+            x: style == .brightness ? area.minX + Self.screenMargin : area.maxX - Self.size.width - Self.screenMargin,
             y: area.midY - Self.size.height / 2))
     }
 
@@ -100,6 +108,13 @@ final class VolumeHUD {
     }
 }
 
+private extension NSScreen {
+    var isBuiltIn: Bool {
+        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+        return CGDisplayIsBuiltin(number.uint32Value) != 0
+    }
+}
+
 private final class LevelView: NSView {
     private static let padding: CGFloat = 12
     private static let trackWidth: CGFloat = 6
@@ -112,6 +127,10 @@ private final class LevelView: NSView {
     private let track = CALayer()
     private let fill = CALayer()
     private var symbolName = ""
+
+    var style = LevelHUD.Style.volume {
+        didSet { refresh() }
+    }
 
     var level: Float? {
         didSet { refresh() }
@@ -178,14 +197,17 @@ private final class LevelView: NSView {
 
         percentLabel.stringValue = level.map { "\(Int(($0 * 100).rounded()))%" } ?? "–"
 
-        let name = Self.symbolName(for: level)
+        let name = Self.symbolName(for: style, level: level)
         if name != symbolName {
             symbolName = name
             iconView.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
         }
     }
 
-    private static func symbolName(for level: Float?) -> String {
+    private static func symbolName(for style: LevelHUD.Style, level: Float?) -> String {
+        if style == .brightness {
+            return (level ?? 0) < 0.5 ? "sun.min.fill" : "sun.max.fill"
+        }
         guard let level, level > 0 else { return "speaker.slash.fill" }
         if level < 0.34 { return "speaker.wave.1.fill" }
         if level < 0.67 { return "speaker.wave.2.fill" }

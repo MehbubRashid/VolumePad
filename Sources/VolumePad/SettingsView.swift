@@ -19,24 +19,21 @@ struct SettingsView: View {
             }
 
             TrackpadDiagram(
-                zoneWidth: CGFloat(settings.regionPercent / 100),
+                zones: settings.zones,
                 aspect: CGFloat(status.padAspect),
                 touches: status.touches,
                 isEnabled: settings.isEnabled)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Edge region")
-                    Spacer()
-                    Text("\(Int(settings.regionPercent))%")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                // Rounded here rather than with `step:`, which would draw a tick mark for every percent.
-                Slider(value: wholePercent, in: AppSettings.regionPercentRange)
-                    .labelsHidden()
-                    .accessibilityLabel("Edge region")
-            }
+            EdgeRow(
+                title: "Volume",
+                detail: "Right edge",
+                isOn: $settings.volumeEnabled,
+                regionPercent: $settings.volumeRegionPercent)
+            EdgeRow(
+                title: "Brightness",
+                detail: "Left edge, built-in display",
+                isOn: $settings.brightnessEnabled,
+                regionPercent: $settings.brightnessRegionPercent)
 
             if !status.trackpadFound {
                 Notice(text: "No built-in trackpad was found, so slides won't work on this Mac.")
@@ -67,7 +64,7 @@ struct SettingsView: View {
                     .fixedSize()
                 }
             }
-            SwitchRow(title: "Show volume overlay", isOn: $settings.showsHUD)
+            SwitchRow(title: "Show on-screen overlay", isOn: $settings.showsHUD)
             SwitchRow(title: "Launch at login", isOn: $settings.launchesAtLogin)
 
             Divider()
@@ -81,16 +78,55 @@ struct SettingsView: View {
         .frame(width: 280)
     }
 
-    private var wholePercent: Binding<Double> {
-        Binding(
-            get: { settings.regionPercent },
-            set: { settings.regionPercent = $0.rounded() })
-    }
-
     private func openAccessibilitySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
+    }
+}
+
+/// One edge of the pad: whether it responds to slides, and how far in from the edge.
+private struct EdgeRow: View {
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+    @Binding var regionPercent: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Toggle(title, isOn: $isOn)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            if isOn {
+                HStack {
+                    Text("Width")
+                        .foregroundStyle(.secondary)
+                    // Rounded here rather than with `step:`, which would draw a tick mark for every percent.
+                    Slider(value: wholePercent, in: AppSettings.regionPercentRange)
+                        .labelsHidden()
+                        .accessibilityLabel("\(title) edge width")
+                    // A fixed width, or the slider would change length under the pointer on reaching 10%.
+                    Text("\(Int(regionPercent))%")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    private var wholePercent: Binding<Double> {
+        Binding(
+            get: { regionPercent },
+            set: { regionPercent = $0.rounded() })
     }
 }
 
@@ -134,10 +170,10 @@ extension Notice where Action == EmptyView {
     }
 }
 
-/// The trackpad with its slide zone marked and any fingers currently on it, so the setting can be
+/// The trackpad with its slide zones marked and any fingers currently on it, so the settings can be
 /// judged against where a finger actually lands.
 private struct TrackpadDiagram: View {
-    let zoneWidth: CGFloat
+    let zones: EdgeZones
     let aspect: CGFloat
     let touches: [TouchSample]
     let isEnabled: Bool
@@ -147,23 +183,19 @@ private struct TrackpadDiagram: View {
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let zone = size.width * zoneWidth
             ZStack(alignment: .topLeading) {
                 Rectangle()
                     .fill(.quaternary)
-                Rectangle()
-                    .fill(Color.accentColor.opacity(isEnabled ? 0.4 : 0.12))
-                    .frame(width: zone, height: size.height)
-                    .offset(x: size.width - zone)
-                if zone >= 16 {
-                    Image(systemName: "arrow.up.and.down")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary)
-                        .position(x: size.width - zone / 2, y: size.height / 2)
+                if let left = zones.left {
+                    zone(x: 0, width: size.width * CGFloat(left), height: size.height, symbol: "sun.max.fill")
+                }
+                if let right = zones.right {
+                    let width = size.width * CGFloat(right)
+                    zone(x: size.width - width, width: width, height: size.height, symbol: "speaker.fill")
                 }
                 ForEach(touches, id: \.id) { touch in
                     Circle()
-                        .fill(CGFloat(touch.x) >= 1 - zoneWidth ? Color.accentColor : Color.secondary)
+                        .fill(zones.edge(containing: touch.x) != nil ? Color.accentColor : Color.secondary)
                         .frame(width: 14, height: 14)
                         .position(x: CGFloat(touch.x) * size.width, y: CGFloat(1 - touch.y) * size.height)
                 }
@@ -173,6 +205,19 @@ private struct TrackpadDiagram: View {
         .clipShape(shape)
         .overlay(shape.strokeBorder(.separator))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Trackpad, with the slide zone along the right edge")
+        .accessibilityLabel("Trackpad, with the brightness zone along the left edge and the volume zone along the right")
+    }
+
+    /// The symbols are small enough to fit even the narrowest zone the slider allows.
+    @ViewBuilder
+    private func zone(x: CGFloat, width: CGFloat, height: CGFloat, symbol: String) -> some View {
+        Rectangle()
+            .fill(Color.accentColor.opacity(isEnabled ? 0.4 : 0.12))
+            .frame(width: width, height: height)
+            .offset(x: x)
+        Image(systemName: symbol)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary)
+            .position(x: x + width / 2, y: height / 2)
     }
 }

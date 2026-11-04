@@ -31,6 +31,8 @@ enum Diagnostics {
         print("Background cursor hiding: \(VPAllowCursorHidingInBackground())")
         let volume = VolumeController().beginSlide()
         print("Output volume: \(volume.map { String($0) } ?? "no software volume on this device")")
+        let brightness = BrightnessController().beginSlide()
+        print("Built-in display brightness: \(brightness.map { String($0) } ?? "unavailable")")
         print("Login item status: \(loginItemStatus)")
     }
 
@@ -81,9 +83,9 @@ enum Diagnostics {
                 fflush(stdout)
             }
 
-            // Downward first, so a test run never makes anything louder than it already was.
+            // Downward first, so a test run never makes anything louder or brighter than it already was.
             let high: Float = 0.42
-            let low: Float = 0.3 // 0.12 of the pad's height, or a 15% volume change.
+            let low: Float = 0.3 // 0.12 of the pad's height, or a 15% change in level.
             mark("landing")
             for _ in 0..<10 { send(y: high) }
             mark("sliding-down")
@@ -91,7 +93,8 @@ enum Diagnostics {
             mark("resting")
             for _ in 0..<Int(restSeconds / frameInterval) { send(y: low) }
             mark("sliding-up")
-            for step in 0...50 { send(y: low + (high - low) * Float(step) / 50) }
+            // Engaging uses up the start of the way down, so stop short to end no higher than it began.
+            for step in 0...50 { send(y: low + (high - low) * 0.75 * Float(step) / 50) }
             mark("lifted")
             send(y: nil)
             Thread.sleep(forTimeInterval: 1.5)

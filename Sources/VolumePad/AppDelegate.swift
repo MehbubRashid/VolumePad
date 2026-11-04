@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let status = AppStatus()
     private let monitor = TouchMonitor()
     private let haptics = Haptics()
-    private let hud = VolumeHUD()
+    private let hud = LevelHUD()
     private lazy var engine = SlideEngine(settings: settings.engineSettings, haptics: haptics, hud: hud)
 
     private var statusItem: NSStatusItem?
@@ -143,14 +143,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.hide(nil)
     }
 
-    /// A trackpad with its slide zone filled in.
+    /// A trackpad with its two slide zones filled in.
     private static func makeStatusIcon() -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.black.set()
             let pad = NSBezierPath(roundedRect: NSRect(x: 1.75, y: 3.75, width: 14.5, height: 10.5), xRadius: 2.5, yRadius: 2.5)
             pad.lineWidth = 1.5
             pad.stroke()
-            NSBezierPath(roundedRect: NSRect(x: 11.5, y: 6, width: 2.5, height: 6), xRadius: 1.25, yRadius: 1.25).fill()
+            for x: CGFloat in [3.5, 12.5] {
+                NSBezierPath(roundedRect: NSRect(x: x, y: 6, width: 2, height: 6), xRadius: 1, yRadius: 1).fill()
+            }
             return true
         }
         image.isTemplate = true

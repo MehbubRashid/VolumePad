@@ -70,6 +70,16 @@ int32_t VPActuatorClose(CFTypeRef actuator);
 // `extraMilliseconds`: lengthens the pulse.
 int32_t VPActuatorActuate(CFTypeRef actuator, int32_t waveform, uint32_t flags, float scale, float extraMilliseconds);
 
+// MARK: - DisplayServices.framework
+//
+// Also private and loaded with dlopen. It's the way to set one display's brightness by its ID:
+// IODisplaySetFloatParameter doesn't work on Apple silicon, and the brightness keys leave it to the
+// system to choose which display they affect.
+
+// `display` is a CGDirectDisplayID.
+bool VPDisplayGetBrightness(uint32_t display, float *level);
+bool VPDisplaySetBrightness(uint32_t display, float level);
+
 // MARK: - Cursor
 
 // CGDisplayHideCursor only works for the frontmost app unless the WindowServer

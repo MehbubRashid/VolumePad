@@ -59,7 +59,7 @@ final class Haptics {
         }
     }
 
-    func play(_ feedback: VolumeDetents.Feedback, strength: HapticStrength) {
+    func play(_ feedback: LevelDetents.Feedback, strength: HapticStrength) {
         queue.async { [self] in
             let now = DispatchTime.now().uptimeNanoseconds
             if feedback == .tick, now &- lastPulse < Self.minimumTickInterval { return }

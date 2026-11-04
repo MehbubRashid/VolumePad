@@ -11,7 +11,11 @@ final class AppSettings: ObservableObject {
 
     private enum Key {
         static let isEnabled = "isEnabled"
-        static let regionPercent = "regionPercent"
+        static let volumeEnabled = "volumeEnabled"
+        // Named from when there was only one edge, and kept so that existing installs hold on to their setting.
+        static let volumeRegionPercent = "regionPercent"
+        static let brightnessEnabled = "brightnessEnabled"
+        static let brightnessRegionPercent = "brightnessRegionPercent"
         static let hapticsEnabled = "hapticsEnabled"
         static let hapticStrength = "hapticStrength"
         static let showsHUD = "showsHUD"
@@ -30,10 +34,32 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    /// How much of the trackpad's width, measured from its right edge, responds to slides.
-    @Published var regionPercent: Double {
+    @Published var volumeEnabled: Bool {
         didSet {
-            defaults.set(regionPercent, forKey: Key.regionPercent)
+            defaults.set(volumeEnabled, forKey: Key.volumeEnabled)
+            onChange?()
+        }
+    }
+
+    /// How much of the trackpad's width, measured from its right edge, responds to volume slides.
+    @Published var volumeRegionPercent: Double {
+        didSet {
+            defaults.set(volumeRegionPercent, forKey: Key.volumeRegionPercent)
+            onChange?()
+        }
+    }
+
+    @Published var brightnessEnabled: Bool {
+        didSet {
+            defaults.set(brightnessEnabled, forKey: Key.brightnessEnabled)
+            onChange?()
+        }
+    }
+
+    /// How much of the trackpad's width, measured from its left edge, responds to brightness slides.
+    @Published var brightnessRegionPercent: Double {
+        didSet {
+            defaults.set(brightnessRegionPercent, forKey: Key.brightnessRegionPercent)
             onChange?()
         }
     }
@@ -77,10 +103,16 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    var zones: EdgeZones {
+        EdgeZones(
+            left: brightnessEnabled ? Float(brightnessRegionPercent / 100) : nil,
+            right: volumeEnabled ? Float(volumeRegionPercent / 100) : nil)
+    }
+
     var engineSettings: EngineSettings {
         EngineSettings(
             isEnabled: isEnabled,
-            zoneWidth: Float(regionPercent / 100),
+            zones: zones,
             hapticsEnabled: hapticsEnabled,
             hapticStrength: hapticStrength,
             showsHUD: showsHUD)
@@ -89,13 +121,19 @@ final class AppSettings: ObservableObject {
     init() {
         defaults.register(defaults: [
             Key.isEnabled: true,
-            Key.regionPercent: 15.0,
+            Key.volumeEnabled: true,
+            Key.volumeRegionPercent: 15.0,
+            Key.brightnessEnabled: true,
+            Key.brightnessRegionPercent: 15.0,
             Key.hapticsEnabled: true,
             Key.hapticStrength: HapticStrength.medium.rawValue,
             Key.showsHUD: true,
         ])
         isEnabled = defaults.bool(forKey: Key.isEnabled)
-        regionPercent = defaults.double(forKey: Key.regionPercent)
+        volumeEnabled = defaults.bool(forKey: Key.volumeEnabled)
+        volumeRegionPercent = defaults.double(forKey: Key.volumeRegionPercent)
+        brightnessEnabled = defaults.bool(forKey: Key.brightnessEnabled)
+        brightnessRegionPercent = defaults.double(forKey: Key.brightnessRegionPercent)
         hapticsEnabled = defaults.bool(forKey: Key.hapticsEnabled)
         hapticStrength = HapticStrength(rawValue: defaults.string(forKey: Key.hapticStrength) ?? "") ?? .medium
         showsHUD = defaults.bool(forKey: Key.showsHUD)

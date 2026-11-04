@@ -1,12 +1,8 @@
 import AudioToolbox
 import CoreAudio
-import os
 
 /// Reads and sets the system output volume.
-///
-/// Setting a property is a round trip to coreaudiod that can take a while on Bluetooth devices, so
-/// sets happen on their own queue and collapse to the latest value rather than building a backlog.
-final class VolumeController {
+final class VolumeController: LevelControl {
     private static var volumeAddress = AudioObjectPropertyAddress(
         mSelector: AudioObjectPropertySelector(kAudioHardwareServiceDeviceProperty_VirtualMainVolume),
         mScope: kAudioDevicePropertyScopeOutput,
@@ -18,7 +14,7 @@ final class VolumeController {
         mElement: kAudioObjectPropertyElementMain)
 
     private let queue = DispatchQueue(label: "VolumePad.audio", qos: .userInitiated)
-    private let pendingLevel = OSAllocatedUnfairLock<Float?>(initialState: nil)
+    private let latest = LatestLevel()
 
     // Confined to `queue`.
     private var device = AudioObjectID(kAudioObjectUnknown)
@@ -46,18 +42,7 @@ final class VolumeController {
     }
 
     func set(_ level: Float) {
-        let needsDrain = pendingLevel.withLock { pending -> Bool in
-            defer { pending = level }
-            return pending == nil
-        }
-        guard needsDrain else { return }
-        queue.async { [self] in
-            let latest = pendingLevel.withLock { pending -> Float? in
-                defer { pending = nil }
-                return pending
-            }
-            if let latest { apply(latest) }
-        }
+        latest.submit(level, on: queue) { [self] in apply($0) }
     }
 
     private func apply(_ level: Float) {

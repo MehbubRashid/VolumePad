@@ -17,26 +17,50 @@ public struct TouchSample: Equatable {
     }
 }
 
+/// A side of the pad that can start a slide.
+public enum PadEdge: Equatable {
+    case left
+    case right
+}
+
+/// The parts of the pad's width that can start a slide.
+public struct EdgeZones: Equatable {
+    /// How far each zone reaches in from its edge, as a fraction of the pad's width. nil turns that edge off.
+    public var left: Float?
+    public var right: Float?
+
+    public init(left: Float? = nil, right: Float? = nil) {
+        self.left = left
+        self.right = right
+    }
+
+    public func edge(containing x: Float) -> PadEdge? {
+        if let right, x >= 1 - right { return .right }
+        if let left, x <= left { return .left }
+        return nil
+    }
+}
+
 public enum SlideEvent: Equatable {
-    /// A lone finger landed in the edge zone: keep the cursor still until we know what it's doing.
+    /// A lone finger landed in an edge zone: keep the cursor still until we know what it's doing.
     case holdCursor
     /// It isn't a slide, or hasn't become one quickly enough: give the cursor back.
     case releaseCursor
-    case began
+    case began(PadEdge)
     /// The finger moved by `dy` pad-heights since the last event. Positive is up.
     case moved(dy: Float)
     case ended
 }
 
-/// Decides which touches are volume slides.
+/// Decides which touches are edge slides.
 ///
-/// Only a finger that *lands* in the zone as the sole contact can start a slide, so ordinary cursor
+/// Only a finger that *lands* in a zone as the sole contact can start a slide, so ordinary cursor
 /// moves and two-finger scrolls that wander over the edge are left alone. Clicks, taps and sideways
 /// movement fall through to macOS. Once a slide has begun it follows that one finger wherever it
 /// goes until it lifts, ignoring anything else that touches the pad.
 public struct EdgeSlideRecognizer {
-    /// Width of the zone along the pad's right edge, as a fraction of the pad's width.
-    public var zoneWidth: Float = 0.15
+    /// Where a slide can start.
+    public var zones = EdgeZones(left: 0.15, right: 0.15)
     /// Pad width over height, so sideways and vertical travel can be compared physically.
     public var padAspect: Float = 1.6
 
@@ -57,7 +81,7 @@ public struct EdgeSlideRecognizer {
     private enum State {
         case idle
         case waitingForLift
-        case armed(id: Int32, x: Float, y: Float, landedAt: Double, holdingCursor: Bool)
+        case armed(edge: PadEdge, id: Int32, x: Float, y: Float, landedAt: Double, holdingCursor: Bool)
         case sliding(id: Int32, y: Float)
     }
 
@@ -67,7 +91,7 @@ public struct EdgeSlideRecognizer {
 
     /// Feeds one frame of the fingers in contact.
     /// - Parameters:
-    ///   - canStart: Asked only when a finger lands in the zone.
+    ///   - canStart: Asked only when a finger lands in a zone.
     ///   - buttonDown: Whether a mouse button is pressed. Asked while a finger's intent is undecided.
     public mutating func process(
         _ touches: [TouchSample],
@@ -78,18 +102,18 @@ public struct EdgeSlideRecognizer {
         switch state {
         case .idle:
             guard let touch = touches.first else { return nil }
-            guard touches.count == 1, touch.x >= 1 - zoneWidth, touch.size <= Self.maximumFingerSize, canStart() else {
+            guard touches.count == 1, let edge = zones.edge(containing: touch.x), touch.size <= Self.maximumFingerSize, canStart() else {
                 state = .waitingForLift
                 return nil
             }
-            state = .armed(id: touch.id, x: touch.x, y: touch.y, landedAt: time, holdingCursor: true)
+            state = .armed(edge: edge, id: touch.id, x: touch.x, y: touch.y, landedAt: time, holdingCursor: true)
             return .holdCursor
 
         case .waitingForLift:
             if touches.isEmpty { state = .idle }
             return nil
 
-        case let .armed(id, startX, startY, landedAt, holdingCursor):
+        case let .armed(edge, id, startX, startY, landedAt, holdingCursor):
             guard
                 touches.count == 1, let touch = touches.first, touch.id == id,
                 touch.size <= Self.maximumFingerSize, !buttonDown()
@@ -102,14 +126,14 @@ public struct EdgeSlideRecognizer {
 
             if vertical >= Self.engageDistance, vertical * Self.axisBias > sideways, time - landedAt >= Self.minimumEngageDelay {
                 state = .sliding(id: id, y: touch.y)
-                return .began
+                return .began(edge)
             }
             if sideways >= Self.abandonDistance, sideways > vertical * Self.axisBias {
                 state = .waitingForLift
                 return holdingCursor ? .releaseCursor : nil
             }
             if holdingCursor, time - landedAt >= Self.holdLimit {
-                state = .armed(id: id, x: startX, y: startY, landedAt: landedAt, holdingCursor: false)
+                state = .armed(edge: edge, id: id, x: startX, y: startY, landedAt: landedAt, holdingCursor: false)
                 return .releaseCursor
             }
             return nil
@@ -132,7 +156,7 @@ public struct EdgeSlideRecognizer {
         switch state {
         case .idle, .waitingForLift:
             return nil
-        case let .armed(_, _, _, _, holdingCursor):
+        case let .armed(_, _, _, _, _, holdingCursor):
             return holdingCursor ? .releaseCursor : nil
         case .sliding:
             return .ended

@@ -1,8 +1,8 @@
-/// Turns a changing volume level into haptic feedback: a tick at each detent and a bump at the limits.
+/// Turns a changing level into haptic feedback: a tick at each detent and a bump at the limits.
 ///
 /// Once a detent has fired, the next one is a full step away in either direction, so a finger
 /// jittering across a boundary can't buzz.
-public struct VolumeDetents {
+public struct LevelDetents {
     public enum Feedback: Equatable {
         case tick
         case limit
