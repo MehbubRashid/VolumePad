@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let haptics = Haptics()
     private let hud = LevelHUD()
     private lazy var engine = SlideEngine(settings: settings.engineSettings, haptics: haptics, hud: hud)
+    private let lidMonitor = LidMonitor()
+    private var lidMute: LidMute<SystemOutputs>?
 
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
@@ -22,7 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var simulatedInput: ((SlideEngine) -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        settings.onChange = { [unowned self] in engine.update(settings.engineSettings) }
+        settings.onChange = { [unowned self] in
+            engine.update(settings.engineSettings)
+            lidMute?.isEnabled = lidMuteEnabled
+        }
         settings.onHapticsPicked = { [unowned self] in haptics.play(.tick, strength: settings.hapticStrength) }
 
         setUpStatusItem()
@@ -31,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         observeSleepAndWake()
         quitCleanlyOnSIGTERM()
         startTrackpad()
+        watchLid()
         simulatedInput?(engine)
     }
 
@@ -46,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         engine.cancel()
         monitor.stop()
+        // Nothing would be left to unmute it when the lid opens.
+        lidMute?.release()
     }
 
     // MARK: - Trackpad
@@ -75,7 +83,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [unowned self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.wakeRestartDelay) { [self] in
                 startTrackpad()
+                lidMonitor.recheck()
             }
+        }
+    }
+
+    // MARK: - Lid
+
+    /// VolumePad's own switch turns lid muting off too.
+    private var lidMuteEnabled: Bool {
+        settings.isEnabled && settings.mutesWhileLidClosed
+    }
+
+    private func watchLid() {
+        lidMute = LidMute(outputs: SystemOutputs(), isEnabled: lidMuteEnabled, isLidClosed: lidMonitor.isClosed)
+        lidMonitor.start { [unowned self] isClosed in
+            lidMute?.lidChanged(closed: isClosed)
+        }
+        SystemOutputs.observeCurrentOutput { [unowned self] in
+            lidMute?.currentOutputChanged()
         }
     }
 

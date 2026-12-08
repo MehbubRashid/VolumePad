@@ -1,5 +1,10 @@
 import AudioToolbox
 import CoreAudio
+import Dispatch
+import VolumePadCore
+import os
+
+private let logger = Logger(subsystem: "com.rabu.VolumePad", category: "audio")
 
 /// Reads and sets the system output volume.
 final class VolumeController: LevelControl {
@@ -55,15 +60,17 @@ final class VolumeController: LevelControl {
         }
     }
 
-    private static func defaultOutputDevice() -> AudioObjectID {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain)
+    fileprivate static let defaultOutputAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+
+    fileprivate static func defaultOutputDevice() -> AudioObjectID {
+        var address = defaultOutputAddress
         return read(&address, from: AudioObjectID(kAudioObjectSystemObject)) ?? AudioObjectID(kAudioObjectUnknown)
     }
 
-    private static func read<Value>(_ address: inout AudioObjectPropertyAddress, from object: AudioObjectID) -> Value? {
+    fileprivate static func read<Value>(_ address: inout AudioObjectPropertyAddress, from object: AudioObjectID) -> Value? {
         guard AudioObjectHasProperty(object, &address) else { return nil }
         var size = UInt32(MemoryLayout<Value>.size)
         let storage = UnsafeMutablePointer<Value>.allocate(capacity: 1)
@@ -72,10 +79,73 @@ final class VolumeController: LevelControl {
         return storage.pointee
     }
 
-    private static func write<Value>(_ value: Value, to address: inout AudioObjectPropertyAddress, of object: AudioObjectID) {
-        guard AudioObjectHasProperty(object, &address) else { return }
-        withUnsafeBytes(of: value) { bytes in
-            _ = AudioObjectSetPropertyData(object, &address, 0, nil, UInt32(bytes.count), bytes.baseAddress!)
+    @discardableResult
+    fileprivate static func write<Value>(_ value: Value, to address: inout AudioObjectPropertyAddress, of object: AudioObjectID) -> Bool {
+        guard AudioObjectHasProperty(object, &address) else { return false }
+        return withUnsafeBytes(of: value) { bytes in
+            AudioObjectSetPropertyData(object, &address, 0, nil, UInt32(bytes.count), bytes.baseAddress!) == noErr
         }
+    }
+}
+
+/// The output that sound plays through, for muting while the lid is closed. Used on the main thread.
+struct SystemOutputs: OutputMuting {
+    // Its own copy rather than VolumeController's, which the audio queue passes around during slides.
+    private static let muteAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyMute,
+        mScope: kAudioDevicePropertyScopeOutput,
+        mElement: kAudioObjectPropertyElementMain)
+
+    var currentOutput: AudioObjectID? {
+        let device = VolumeController.defaultOutputDevice()
+        return device == kAudioObjectUnknown ? nil : device
+    }
+
+    /// Nil for devices with no mute, such as most HDMI and DisplayPort outputs.
+    func isMuted(_ device: AudioObjectID) -> Bool? {
+        var address = Self.muteAddress
+        var settable: DarwinBoolean = false
+        guard
+            AudioObjectHasProperty(device, &address),
+            AudioObjectIsPropertySettable(device, &address, &settable) == noErr,
+            settable.boolValue,
+            let mute: UInt32 = VolumeController.read(&address, from: device)
+        else { return nil }
+        return mute != 0
+    }
+
+    func setMuted(_ muted: Bool, _ device: AudioObjectID) -> Bool {
+        var address = Self.muteAddress
+        let changed = VolumeController.write(UInt32(muted ? 1 : 0), to: &address, of: device)
+        if changed {
+            logger.notice("\(muted ? "Muted" : "Unmuted", privacy: .public) \(Self.name(of: device), privacy: .public)")
+        } else {
+            logger.error("Couldn't \(muted ? "mute" : "unmute", privacy: .public) \(Self.name(of: device), privacy: .public)")
+        }
+        return changed
+    }
+
+    /// Calls `handler` on the main thread whenever sound moves to a different output.
+    static func observeCurrentOutput(_ handler: @escaping () -> Void) {
+        var address = VolumeController.defaultOutputAddress
+        let status = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { _, _ in
+            handler()
+        }
+        if status != noErr {
+            logger.error("Couldn't watch for output changes: \(status)")
+        }
+    }
+
+    private static func name(of device: AudioObjectID) -> String {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertyName,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr, let name else {
+            return "output \(device)"
+        }
+        return name.takeRetainedValue() as String
     }
 }

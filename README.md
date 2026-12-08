@@ -10,7 +10,7 @@ Slide a finger up and down the edges of your MacBook trackpad: the right edge ch
 - **Adjustable edges:** a menu bar panel sets how much of the trackpad responds on each side, from 5% to 40% of its width, with a live diagram showing where your fingers land. Either edge can be turned off.
 - **Stays out of the way:** clicks, drags, cursor moves and two-finger scrolls keep working as normal, even inside the edge region.
 
-It also has an on-screen overlay and a launch at login option. Both are optional.
+It also has an on-screen overlay, a launch at login option, and a switch that mutes the sound while the lid is closed. All three are optional.
 
 ## Requirements
 
@@ -82,12 +82,15 @@ On the right edge, sliding to 0% mutes, and sliding back up unmutes.
 
 The left edge only ever changes the built-in display, and the overlay appears there too. Sliding to 0% turns its backlight off, so the screen goes completely black. To bring it back, slide up from the left edge again. You don't need to see the screen to do this.
 
+**Mute while lid is closed** mutes the sound when you close the lid and unmutes it when you open it. That matters when your Mac stays awake with the lid closed, such as when it's connected to a display. VolumePad only undoes its own muting: if the sound was already muted when you closed the lid, or you unmute it before opening the lid, it stays as it is. If the sound moves to another output while the lid is closed, such as when headphones disconnect, that output is muted too. Turning off the switch or VolumePad, or quitting VolumePad, unmutes straight away. It's off to begin with. Sound playing through most HDMI and DisplayPort displays can't be muted, because macOS can't change their volume.
+
 Click the menu bar icon to:
 
 - Turn VolumePad on or off
 - Turn each edge on or off and set its width. Both start at 15%, and the diagram shows your fingers live so you can judge the setting.
 - Turn haptics on or off and set their strength
 - Show or hide the on-screen overlay
+- Mute the sound while the lid is closed
 - Launch at login
 - Quit
 
@@ -111,6 +114,8 @@ Click the menu bar icon to:
 **The cursor moves while sliding.** Check that VolumePad is on under Accessibility. If it already looks on, remove it from the list and open the app again.
 
 **You can't feel any haptics.** They need a Force Touch trackpad and a finger on it. Run the diagnostics below and check they report `Actuator open: 0x0`.
+
+**The sound doesn't mute when you close the lid.** Check that **Mute while lid is closed** is on, and that the sound isn't playing through a display connected by HDMI or DisplayPort. The diagnostics below report `Output mute: none` when the current output can't be muted.
 
 **The menu bar icon is missing.** On a Mac with a notch, a crowded menu bar can hide icons behind it. VolumePad still works, and you can quit it with `pkill -x VolumePad`.
 
@@ -149,7 +154,7 @@ Without a signing identity in your keychain, the app is signed ad hoc, and macOS
 ## Development
 
 ```sh
-swift test                                # gesture and haptic logic
+swift test                                # gesture, haptic and lid mute logic
 swift run VolumePad --simulate-slide 2    # debug builds only: right edge, volume
 swift run VolumePad --simulate-slide 2 0 0.04    # left edge, brightness
 ```
@@ -157,7 +162,7 @@ swift run VolumePad --simulate-slide 2 0 0.04    # left edge, brightness
 `--simulate-slide` runs the real engine with a scripted finger, so the cursor really hides and the volume or brightness really changes. It slides down first, so it never makes anything louder or brighter than it was.
 
 - `VolumePadCore` holds the pure logic, with no system dependencies.
-- `VolumePad` is the app: `TouchMonitor` → `SlideEngine` → `CursorGuard`, `VolumeController`, `BrightnessController`, `Haptics`, `LevelHUD`.
+- `VolumePad` is the app: `TouchMonitor` → `SlideEngine` → `CursorGuard`, `VolumeController`, `BrightnessController`, `Haptics`, `LevelHUD`. Separately, `LidMonitor` → `LidMute` → `SystemOutputs` mutes while the lid is closed.
 - `CPrivateAPIs` is the only code that touches private APIs.
 
 The feel is set by a few constants: `slideGain` in `SlideEngine.swift` sets how far you travel for the full range, the thresholds at the top of `EdgeSlideRecognizer` decide what counts as a slide, and `tickScale` in `Haptics.swift` sets the pulse strengths.

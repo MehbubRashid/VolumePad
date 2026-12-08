@@ -19,6 +19,7 @@ final class AppSettings: ObservableObject {
         static let hapticsEnabled = "hapticsEnabled"
         static let hapticStrength = "hapticStrength"
         static let showsHUD = "showsHUD"
+        static let mutesWhileLidClosed = "mutesWhileLidClosed"
     }
 
     private let defaults = UserDefaults.standard
@@ -87,6 +88,14 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// Mutes the sound when the lid closes, and unmutes it when the lid opens.
+    @Published var mutesWhileLidClosed: Bool {
+        didSet {
+            defaults.set(mutesWhileLidClosed, forKey: Key.mutesWhileLidClosed)
+            onChange?()
+        }
+    }
+
     var launchesAtLogin: Bool {
         get { SMAppService.mainApp.status == .enabled }
         set {
@@ -128,6 +137,8 @@ final class AppSettings: ObservableObject {
             Key.hapticsEnabled: true,
             Key.hapticStrength: HapticStrength.medium.rawValue,
             Key.showsHUD: true,
+            // Off, so that updating never starts muting anyone's Mac unasked.
+            Key.mutesWhileLidClosed: false,
         ])
         isEnabled = defaults.bool(forKey: Key.isEnabled)
         volumeEnabled = defaults.bool(forKey: Key.volumeEnabled)
@@ -137,6 +148,7 @@ final class AppSettings: ObservableObject {
         hapticsEnabled = defaults.bool(forKey: Key.hapticsEnabled)
         hapticStrength = HapticStrength(rawValue: defaults.string(forKey: Key.hapticStrength) ?? "") ?? .medium
         showsHUD = defaults.bool(forKey: Key.showsHUD)
+        mutesWhileLidClosed = defaults.bool(forKey: Key.mutesWhileLidClosed)
     }
 }
 

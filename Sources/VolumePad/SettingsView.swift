@@ -65,6 +65,7 @@ struct SettingsView: View {
                 }
             }
             SwitchRow(title: "Show on-screen overlay", isOn: $settings.showsHUD)
+            SwitchRow(title: "Mute while lid is closed", isOn: $settings.mutesWhileLidClosed)
             SwitchRow(title: "Launch at login", isOn: $settings.launchesAtLogin)
 
             Divider()

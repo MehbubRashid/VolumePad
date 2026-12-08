@@ -33,6 +33,11 @@ enum Diagnostics {
         print("Output volume: \(volume.map { String($0) } ?? "no software volume on this device")")
         let brightness = BrightnessController().beginSlide()
         print("Built-in display brightness: \(brightness.map { String($0) } ?? "unavailable")")
+        let lid = LidMonitor()
+        print("Lid: \(lid.isClosed ? "closed" : "open"), \(lid.start(onChange: { _ in }) ? "can be watched" : "can't be watched")")
+        let outputs = SystemOutputs()
+        let mute = outputs.currentOutput.flatMap(outputs.isMuted)
+        print("Output mute: \(mute.map { $0 ? "on" : "off" } ?? "none on this device, so it can't be muted while the lid is closed")")
         print("Login item status: \(loginItemStatus)")
     }
 
