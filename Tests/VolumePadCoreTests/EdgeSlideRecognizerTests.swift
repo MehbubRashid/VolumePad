@@ -199,6 +199,12 @@ final class EdgeSlideRecognizerTests: XCTestCase {
         XCTAssertEqual(recognizer.reset(), .releaseCursor)
     }
 
+    func testResetForgetsAFingerThatWasNeverSeenToLift() {
+        frame(finger(0.5, 0.3))
+        XCTAssertNil(recognizer.reset())
+        XCTAssertEqual(frame(finger(inZone, 0.3)), .holdCursor)
+    }
+
     // MARK: - Left edge
 
     private let inLeftZone: Float = 0.05

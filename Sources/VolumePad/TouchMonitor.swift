@@ -1,6 +1,10 @@
 import CPrivateAPIs
 import Foundation
+import IOKit
 import VolumePadCore
+import os
+
+private let logger = Logger(subsystem: "com.rabu.VolumePad", category: "trackpad")
 
 private var frameHandler: (([TouchSample], Double) -> Void)?
 
@@ -33,6 +37,57 @@ final class TouchMonitor {
     private var devices: CFArray?
     private var device: MTDeviceRef?
 
+    private var changePort: IONotificationPortRef?
+    private var changeNotifications: [io_iterator_t] = []
+    private var onChange: (() -> Void)?
+
+    deinit {
+        changeNotifications.forEach { IOObjectRelease($0) }
+        if let changePort { IONotificationPortDestroy(changePort) }
+    }
+
+    /// Tells when a trackpad appears or goes away.
+    ///
+    /// macOS swaps the built-in trackpad for a new device whenever the trackpad's controller resets, which can
+    /// happen while the Mac is awake. The old device never delivers another frame, so call `start` again to
+    /// move to the new one.
+    /// - Parameter onChange: Called on the main thread.
+    func watchForChanges(onChange: @escaping () -> Void) {
+        self.onChange = onChange
+        guard changePort == nil, let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        IONotificationPortSetDispatchQueue(port, .main)
+        changePort = port
+
+        // Both, because the new device can appear before the old one has gone.
+        for event in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+            var iterator = io_iterator_t(IO_OBJECT_NULL)
+            let result = IOServiceAddMatchingNotification(
+                port,
+                event,
+                IOServiceMatching("AppleMultitouchDevice"),
+                { context, iterator in
+                    TouchMonitor.drain(iterator)
+                    guard let context else { return }
+                    Unmanaged<TouchMonitor>.fromOpaque(context).takeUnretainedValue().onChange?()
+                },
+                Unmanaged.passUnretained(self).toOpaque(),
+                &iterator)
+            guard result == KERN_SUCCESS else {
+                logger.error("Couldn't watch for trackpad changes: \(UInt32(bitPattern: result), format: .hex)")
+                continue
+            }
+            changeNotifications.append(iterator)
+            // Nothing is reported until the devices that are already there have been read.
+            Self.drain(iterator)
+        }
+    }
+
+    private static func drain(_ iterator: io_iterator_t) {
+        while case let service = IOIteratorNext(iterator), service != IO_OBJECT_NULL {
+            IOObjectRelease(service)
+        }
+    }
+
     /// - Parameter onFrame: Called on a private thread for every sensor frame while any finger is near the pad.
     /// - Returns: The trackpad now being monitored, or nil if there's no usable one.
     func start(onFrame: @escaping ([TouchSample], Double) -> Void) -> Trackpad? {
@@ -44,16 +99,20 @@ final class TouchMonitor {
             .compactMap { CFArrayGetValueAtIndex(list, $0) }
             .filter { VPDeviceIsBuiltIn($0) }
         guard let device = builtIn.max(by: { Self.surfaceSize(of: $0).height < Self.surfaceSize(of: $1).height }) else {
+            logger.error("No built-in trackpad to open")
             return nil
         }
 
         frameHandler = onFrame
         VPDeviceRegisterCallback(device, contactCallback)
-        guard VPDeviceStart(device) == 0 else {
+        let result = VPDeviceStart(device)
+        guard result == 0 else {
+            logger.error("Couldn't open the trackpad: \(UInt32(bitPattern: result), format: .hex)")
             VPDeviceUnregisterCallback(device, contactCallback)
             frameHandler = nil
             return nil
         }
+        logger.notice("Trackpad opened")
         self.devices = list
         self.device = device
 

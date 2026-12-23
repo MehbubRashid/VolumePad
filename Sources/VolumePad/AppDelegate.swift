@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         requestCursorControl()
         observeSleepAndWake()
         quitCleanlyOnSIGTERM()
+        monitor.watchForChanges { [unowned self] in startTrackpad() }
         startTrackpad()
         watchLid()
         simulatedInput?(engine)
@@ -60,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func startTrackpad() {
         let engine = engine
+        // A finger that was down on the previous device will never be seen to lift.
+        engine.cancel()
         let usesRealFingers = simulatedInput == nil
         let trackpad = monitor.start { touches, time in
             if usesRealFingers { engine.receive(touches, at: time) }
